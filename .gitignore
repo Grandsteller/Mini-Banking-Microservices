@@ -1,0 +1,28 @@
+# Compiled output
+build/
+bin/
+out/
+target/
+*.war
+*.jar
+!gradle-wrapper.jar
+
+# Gradle
+.gradle/
+gradle-app.setting
+
+# IDE
+.classpath
+.project
+.settings/
+*.iml
+*.ipr
+*.iws
+.idea/
+
+# Secrets – never commit real values
+.env
+
+# OS
+.DS_Store
+Thumbs.db

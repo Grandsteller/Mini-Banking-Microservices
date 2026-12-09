@@ -1,0 +1,37 @@
+{
+  "realm": "bank",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "bruteForceProtected": true,
+  "clients": [
+    {
+      "clientId": "banking-app",
+      "name": "Banking Application",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "banking-app-secret",
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "standardFlowEnabled": false,
+      "protocol": "openid-connect"
+    }
+  ],
+  "users": [
+    {
+      "username": "alice",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "alice@bank.local",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "alice123",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}

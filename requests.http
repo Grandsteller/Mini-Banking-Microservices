@@ -1,0 +1,77 @@
+### Mini Banking – demo scenarios
+### Compatible with IntelliJ HTTP Client and VS Code REST Client.
+###
+### Prerequisites:
+###   docker compose up --build
+###   Wait ~2 min for all services to be healthy.
+###
+### Accounts seeded by data.sql:
+###   ID 1 → ACC-001  balance $10 000  (sender)
+###   ID 2 → ACC-002  balance $5 000   (receiver)
+###   ID 9999 → does not exist          (triggers saga compensation)
+
+# ─── Step 0: Get access token from Keycloak ───────────────────────────────────
+# Uses client-credentials grant (no user login required for the demo).
+
+POST http://localhost:8180/realms/bank/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=client_credentials&client_id=banking-app&client_secret=banking-app-secret
+
+> {%
+  client.global.set("token", response.body.access_token);
+%}
+
+###
+
+# ─── Step 1: Happy path – transfer $100 from ACC-001 to ACC-002 ──────────────
+# Expected response: { "status": "COMPLETED" }
+# ACC-001 balance goes from 10 000 → 9 900.
+
+POST http://localhost:8080/api/transactions/transfer
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{
+  "fromAccount": 1,
+  "toAccount": 2,
+  "amount": 100.00,
+  "idempotencyKey": "txn-happy-001"
+}
+
+###
+
+# ─── Step 2: Failure path – credit to non-existent account 9999 ──────────────
+# Expected response: { "status": "COMPENSATED" }
+# Debit from ACC-001 succeeds, credit to 9999 fails (404),
+# orchestrator runs refund → ACC-001 balance restored.
+
+POST http://localhost:8080/api/transactions/transfer
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{
+  "fromAccount": 1,
+  "toAccount": 9999,
+  "amount": 50.00,
+  "idempotencyKey": "txn-fail-001"
+}
+
+###
+
+# ─── Step 3: Idempotency – duplicate key (same as Step 1) ───────────────────
+# Expected response: { "status": "COMPLETED" }
+# A second request with the SAME idempotencyKey reuses the cached debit/credit
+# results at account-service level → ACC-001 balance does NOT decrease again.
+# Run Step 1 first, then this. Balance should still be 9 900, not 9 800.
+
+POST http://localhost:8080/api/transactions/transfer
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{
+  "fromAccount": 1,
+  "toAccount": 2,
+  "amount": 100.00,
+  "idempotencyKey": "txn-happy-001"
+}
