@@ -5,11 +5,11 @@ services:
     image: mysql:8.0
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
-      MYSQL_DATABASE: ${MYSQL_DATABASE:-banking_db}
     ports:
       - "3306:3306"
     volumes:
       - mysql-data:/var/lib/mysql
+      - ./mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p${MYSQL_ROOT_PASSWORD:-root}"]
       interval: 10s
@@ -24,16 +24,19 @@ services:
       KEYCLOAK_ADMIN: ${KC_ADMIN:-admin}
       KEYCLOAK_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:-admin}
       KC_HTTP_PORT: 8080
+      KC_HEALTH_ENABLED: "true"
     volumes:
       - ./keycloak/bank-realm.json:/opt/keycloak/data/import/bank-realm.json:ro
     ports:
       - "8180:8080"
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:8080/health/ready || exit 1"]
+      # KC 25+: health is on the management port (9000), not 8080.
+      # The image has no curl/wget; use bash /dev/tcp instead.
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/localhost/9000 && printf 'GET /health/ready HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q 'UP' <&3"]
       interval: 15s
       timeout: 10s
-      retries: 10
-      start_period: 60s
+      retries: 12
+      start_period: 90s
 
   zipkin:
     image: openzipkin/zipkin:3
@@ -48,7 +51,7 @@ services:
     ports:
       - "8761:8761"
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:8761/actuator/health || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8761/actuator/health | grep -q UP || exit 1"]
       interval: 15s
       timeout: 10s
       retries: 8
@@ -61,8 +64,8 @@ services:
       dockerfile: Dockerfile
     environment:
       DB_HOST: mysql
-      DB_USER: ${DB_USER:-root}
-      DB_PASS: ${DB_PASS:-root}
+      DB_USER: ${CUSTOMER_DB_USER:-customer_user}
+      DB_PASS: ${CUSTOMER_DB_PASS:-customer_pass}
       EUREKA_HOST: eureka-server
     ports:
       - "8081:8081"
@@ -78,8 +81,8 @@ services:
       dockerfile: Dockerfile
     environment:
       DB_HOST: mysql
-      DB_USER: ${DB_USER:-root}
-      DB_PASS: ${DB_PASS:-root}
+      DB_USER: ${ACCOUNT_DB_USER:-account_user}
+      DB_PASS: ${ACCOUNT_DB_PASS:-account_pass}
       EUREKA_HOST: eureka-server
       KEYCLOAK_HOST: keycloak
       KEYCLOAK_PORT: 8080
@@ -100,8 +103,8 @@ services:
       dockerfile: Dockerfile
     environment:
       DB_HOST: mysql
-      DB_USER: ${DB_USER:-root}
-      DB_PASS: ${DB_PASS:-root}
+      DB_USER: ${TRANSACTION_DB_USER:-transaction_user}
+      DB_PASS: ${TRANSACTION_DB_PASS:-transaction_pass}
       KEYCLOAK_HOST: keycloak
       KEYCLOAK_PORT: 8080
       ZIPKIN_HOST: zipkin

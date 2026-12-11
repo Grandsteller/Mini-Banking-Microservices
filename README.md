@@ -1,6 +1,6 @@
 # Mini Banking Microservices
 
-Spring Boot 4 / Spring Cloud microservices for a simplified bank,
+Spring Boot **4.2** / Spring Cloud **2026.0** microservices for a simplified bank,
 demonstrating distributed saga transactions, resilience, and security.
 
 ---
@@ -25,28 +25,33 @@ demonstrating distributed saga transactions, resilience, and security.
 
 ## Architecture
 
-```
-Browser / requests.http
-        │  JWT (Bearer)
-        ▼
-   ┌─────────┐
-   │ Gateway │  :8080  — validates JWT, routes via Eureka (lb://)
-   └────┬────┘
-        │
-   ┌────┴──────────────────────────┐
-   │                               │
-   ▼                               ▼
-account-service :8083    transaction-service :8082
-   (JPA + MySQL)              (saga orchestrator)
-                                   │  Feign + idempotency key
-                                   ▼
-                           account-service :8083
+```mermaid
+graph TD
+    Client["Browser / requests.http<br/>(JWT Bearer)"]
 
-Supporting infrastructure
-  Eureka      :8761   service discovery
-  Keycloak    :8180   OAuth2 / JWT issuer
-  Zipkin      :9411   distributed tracing
-  MySQL       :3306   shared DB host, separate schemas per service
+    subgraph infra["Infrastructure"]
+        KC["Keycloak :8180<br/>OAuth2 / JWT issuer"]
+        EU["Eureka :8761<br/>Service discovery"]
+        ZK["Zipkin :9411<br/>Distributed tracing"]
+        MY["MySQL :3306<br/>account_db · customer_db · transaction_db<br/>(separate users per schema)"]
+    end
+
+    GW["Gateway :8080<br/>JWT validation<br/>lb:// routing via Eureka"]
+    AS["account-service :8083<br/>Accounts · debit/credit/refund<br/>Idempotency keys"]
+    TS["transaction-service :8082<br/>Saga orchestrator<br/>Resilience4j CB + retry<br/>Recovery job"]
+    CS["customer-service :8081<br/>Customer profiles"]
+
+    Client -->|JWT| GW
+    GW -->|route lb://account-service| AS
+    GW -->|route lb://transaction-service| TS
+    GW -->|route lb://customer-service| CS
+    TS -->|"Feign + idempotency key<br/>(fixed URL, not Eureka)"| AS
+    AS & TS & CS --> MY
+    AS & TS & GW --> ZK
+    AS & TS & CS & GW --> EU
+    GW -->|"JWK URI"| KC
+    AS -->|"JWK URI"| KC
+    TS -->|"JWK URI + client_credentials"| KC
 ```
 
 ---
@@ -74,6 +79,14 @@ cp .env.example .env
 # 2. Build images and start everything
 docker compose up --build
 ```
+
+> **Fresh volume required.**
+> `mysql/init.sql` runs only once, on an empty data volume.
+> If you have an existing `mysql-data` volume from the old single-database setup, drop it first:
+> ```bash
+> docker compose down -v
+> docker compose up --build
+> ```
 
 Startup order enforced by Docker health checks:
 `mysql → keycloak → eureka-server → account-service → transaction-service → gateway`
@@ -141,8 +154,20 @@ startup (idempotent — `ON DUPLICATE KEY UPDATE` is a no-op on restart):
 
 ---
 
+## Known limitations
+
+| Limitation | Detail |
+|---|---|
+| No transactional outbox | Transfer status is written to the DB and the Feign call is made separately — not atomic. A crash between save and call leaves a `DEBITED` transfer; the recovery job picks it up within ~2 minutes. |
+| `UNKNOWN` requires manual reconciliation | The saga cannot safely retry in either direction without knowing whether the previous step applied. These are logged as warnings and need ops review. |
+| Recovery job is single-instance only | Running multiple `transaction-service` replicas causes duplicate recovery attempts on the same transfer. Needs `SELECT FOR UPDATE` or a distributed lock before scaling out. |
+| Shared MySQL host | Separate schemas enforce logical isolation but not physical fault isolation. A production system would use separate DB instances so one schema's load cannot starve the others. |
+| No dead-letter escalation | After repeated recovery failures, `COMPENSATION_FAILED` transfers are only logged — there is no automatic alert or escalation to an ops queue. |
+
+---
+
 ## What to add next
 
-- Kafka events + transactional outbox (guarantee exactly-once delivery)
+- Kafka events + transactional outbox (at-least-once delivery + idempotent consumers)
 - Testcontainers integration tests for the full saga
 - Kubernetes manifests / Helm chart

@@ -2,19 +2,25 @@ package com.example.transaction_service.config;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.oauth2.client.AuthorizedClientServiceOAuth2AuthorizedClientManager;
+import org.springframework.security.oauth2.client.OAuth2AuthorizedClientProvider;
+import org.springframework.security.oauth2.client.OAuth2AuthorizedClientProviderBuilder;
+import org.springframework.security.oauth2.client.OAuth2AuthorizedClientService;
+import org.springframework.security.oauth2.client.OAuth2AuthorizeRequest;
+import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.web.SecurityFilterChain;
 
 import feign.RequestInterceptor;
 
 @Configuration
+@EnableScheduling
 public class Config {
+
 	@Bean
 	SecurityFilterChain api(HttpSecurity http) throws Exception {
 	    return http
@@ -26,14 +32,33 @@ public class Config {
 	        .csrf(c -> c.disable())
 	        .build();
 	}
-	
+
 	@Bean
-	RequestInterceptor bearerTokenRelay() {
+	AuthorizedClientServiceOAuth2AuthorizedClientManager authorizedClientManager(
+	        ClientRegistrationRepository clients,
+	        OAuth2AuthorizedClientService clientService) {
+	    OAuth2AuthorizedClientProvider provider =
+	        OAuth2AuthorizedClientProviderBuilder.builder()
+	            .clientCredentials()
+	            .build();
+	    AuthorizedClientServiceOAuth2AuthorizedClientManager manager =
+	        new AuthorizedClientServiceOAuth2AuthorizedClientManager(clients, clientService);
+	    manager.setAuthorizedClientProvider(provider);
+	    return manager;
+	}
+
+	@Bean
+	RequestInterceptor serviceTokenInterceptor(
+	        AuthorizedClientServiceOAuth2AuthorizedClientManager clientManager) {
 	    return template -> {
-	        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-	        if (auth instanceof JwtAuthenticationToken jwtAuth) {
+	        var authorizeRequest = OAuth2AuthorizeRequest
+	            .withClientRegistrationId("transaction-service")
+	            .principal("transaction-service")
+	            .build();
+	        var authorizedClient = clientManager.authorize(authorizeRequest);
+	        if (authorizedClient != null) {
 	            template.header(HttpHeaders.AUTHORIZATION,
-	                    "Bearer " + jwtAuth.getToken().getTokenValue());
+	                "Bearer " + authorizedClient.getAccessToken().getTokenValue());
 	        }
 	    };
 	}

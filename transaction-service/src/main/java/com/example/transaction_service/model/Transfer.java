@@ -13,6 +13,9 @@ public class Transfer {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column(nullable = false, unique = true, length = 64)
+    private String idempotencyKey;
+
     @Column(nullable = false)
     private Long fromAccountId;
 
@@ -48,13 +51,14 @@ public class Transfer {
 
     // Static factory
     public static Transfer pending(TransferRequest req) {
-        return new Transfer(req.fromAccount(), req.toAccount(), req.amount());
+        return new Transfer(req.getIdempotencyKey(), req.getFromAccount(), req.getToAccount(), req.getAmount());
     }
 
     // Constructors
     public Transfer() {}
 
-    public Transfer(Long fromAccountId, Long toAccountId, BigDecimal amount) {
+    public Transfer(String idempotencyKey, Long fromAccountId, Long toAccountId, BigDecimal amount) {
+        this.idempotencyKey = idempotencyKey;
         this.fromAccountId = fromAccountId;
         this.toAccountId = toAccountId;
         this.amount = amount;
@@ -63,6 +67,8 @@ public class Transfer {
 
     // Getters & Setters
     public Long getId() { return id; }
+
+    public String getIdempotencyKey() { return idempotencyKey; }
 
     public Long getFromAccountId() { return fromAccountId; }
     public void setFromAccountId(Long fromAccountId) { this.fromAccountId = fromAccountId; }

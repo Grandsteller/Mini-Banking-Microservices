@@ -41,7 +41,8 @@ public class AccountController {
                     .body(Map.of("error", e.getMessage()));
         }
     }
-
+    
+    @PreAuthorize("hasAuthority('SCOPE_internal')")
     @PostMapping("/{id}/debit")
     public ResponseEntity<?> debit(
             @PathVariable Long id,
@@ -58,7 +59,7 @@ public class AccountController {
                     .body(Map.of("error", e.getMessage()));
         }
     }
-
+    @PreAuthorize("hasAuthority('SCOPE_internal')")
     @PostMapping("/{id}/credit")
     public ResponseEntity<?> credit(
             @PathVariable Long id,
@@ -73,6 +74,7 @@ public class AccountController {
         }
     }
 
+    @PreAuthorize("hasAuthority('SCOPE_internal')")
     @PostMapping("/{id}/refund")
     public ResponseEntity<?> refund(
             @PathVariable Long id,

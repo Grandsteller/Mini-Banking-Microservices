@@ -3,6 +3,7 @@ package com.example.transaction_service.dto;
 
 public class AccountResponse {
 	private int accountNO;
+	private String ownerId;
 
 	public AccountResponse() {}
 
@@ -17,6 +18,14 @@ public class AccountResponse {
 
 	public void setAccountNO(int accountNO) {
 		this.accountNO = accountNO;
+	}
+
+	public String getOwnerId() {
+		return ownerId;
+	}
+
+	public void setOwnerId(String ownerId) {
+		this.ownerId = ownerId;
 	}
 
 }

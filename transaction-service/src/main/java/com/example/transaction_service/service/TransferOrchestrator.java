@@ -1,57 +1,146 @@
 package com.example.transaction_service.service;
 
 import java.math.BigDecimal;
-import java.util.concurrent.TimeoutException;
+import java.util.Optional;
 
 import org.springframework.stereotype.Service;
 
 import com.example.transaction_service.dto.TransactionRequest;
 import com.example.transaction_service.dto.TransferRequest;
+import com.example.transaction_service.exception.IdempotencyConflictException;
 import com.example.transaction_service.model.Transfer;
 import com.example.transaction_service.model.TransferStatus;
 import com.example.transaction_service.repository.TransferRepository;
 
+import feign.FeignException;
+
 @Service
 public class TransferOrchestrator {
-	
-	private final TransferRepository transferRepo;
-	
-	private final AccountGateway accountGateway;
 
-	public TransferOrchestrator(TransferRepository transferRepository, AccountGateway accountGateway) {
-		this.transferRepo =transferRepository;
-		this.accountGateway=accountGateway;
-	}
+    private final TransferRepository transferRepo;
+    private final AccountGateway accountGateway;
+
+    public TransferOrchestrator(TransferRepository transferRepository, AccountGateway accountGateway) {
+        this.transferRepo = transferRepository;
+        this.accountGateway = accountGateway;
+    }
 
     public Transfer transfer(TransferRequest req) {
-        Transfer t = transferRepo.save(Transfer.pending(req));   // step 1, saved first
-       
+        if (req.getFromAccount().equals(req.getToAccount())) {
+            throw new IllegalArgumentException("fromAccount and toAccount must be different");
+        }
+        if (req.getAmount() == null || req.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException("amount must be positive");
+        }
+
+        // Idempotency: replay on duplicate key, reject if params differ (Stripe semantics)
+        Optional<Transfer> existing = transferRepo.findByIdempotencyKey(req.getIdempotencyKey());
+        if (existing.isPresent()) {
+            Transfer t = existing.get();
+            if (!t.getFromAccountId().equals(req.getFromAccount())
+                    || !t.getToAccountId().equals(req.getToAccount())
+                    || t.getAmount().compareTo(req.getAmount()) != 0) {
+                throw new IdempotencyConflictException(req.getIdempotencyKey());
+            }
+            return t;
+        }
+
+        Transfer t = transferRepo.save(Transfer.pending(req));
+
         try {
-            accountGateway.debit(req.fromAccount(), req.getIdempotencyKey() + "-DEBIT", createTransactionRequest(req.amount(), "-debit"));
+            accountGateway.debit(req.getFromAccount(), req.getIdempotencyKey() + "-DEBIT",
+                    createTransactionRequest(req.getAmount(), "-debit"));
             t.setStatus(TransferStatus.DEBITED);
             transferRepo.save(t);
+        } catch (FeignException e) {
+            if (e.status() == 404 || e.status() == 422) {
+                // Definite business failure: debit did not happen
+                t.setStatus(TransferStatus.FAILED);
+            } else {
+                // Timeout, 5xx, or unknown response — debit outcome unknown
+                t.setStatus(TransferStatus.UNKNOWN);
+            }
+            return transferRepo.save(t);
         } catch (Exception e) {
-        	System.out.println(e.getMessage());
-            // timeout = outcome unknown, don't guess
-            t.setStatus(e instanceof TimeoutException ? TransferStatus.UNKNOWN : TransferStatus.FAILED);
+            // Unexpected exception: safest to treat remote outcome as unknown
+            t.setStatus(TransferStatus.UNKNOWN);
             return transferRepo.save(t);
         }
 
         try {
-            accountGateway.credit(req.toAccount(), req.getIdempotencyKey() +"-CREDIT", createTransactionRequest(req.amount(), "-credit"));
+            accountGateway.credit(req.getToAccount(), req.getIdempotencyKey() + "-CREDIT",
+                    createTransactionRequest(req.getAmount(), "-credit"));
             t.setStatus(TransferStatus.COMPLETED);
+        } catch (FeignException e) {
+            if (e.status() == 404 || e.status() == 422) {
+                // Definite credit failure — receiver did not receive the money; refund sender
+                t.setStatus(TransferStatus.COMPENSATING);
+                transferRepo.save(t);
+                try {
+                    accountGateway.refund(req.getFromAccount(), req.getIdempotencyKey() + "-REFUND",
+                            createTransactionRequest(req.getAmount(), "-refund"));
+                    t.setStatus(TransferStatus.COMPENSATED);
+                } catch (Exception refundEx) {
+                    // Refund failed — funds are stuck; requires manual intervention
+                    t.setStatus(TransferStatus.COMPENSATION_FAILED);
+                }
+            } else {
+                // Credit outcome unknown — receiver might already have the money; NEVER refund
+                t.setStatus(TransferStatus.UNKNOWN);
+            }
         } catch (Exception e) {
-        	System.out.println(e.getMessage());
-            t.setStatus(TransferStatus.COMPENSATING);
-            transferRepo.save(t);
-            accountGateway.refund(req.fromAccount(), req.getIdempotencyKey() +"-REFUND", createTransactionRequest(req.amount(), "-refund"));
-            t.setStatus(TransferStatus.COMPENSATED);
+            // Unexpected exception: outcome unknown
+            t.setStatus(TransferStatus.UNKNOWN);
         }
+
         return transferRepo.save(t);
     }
-    
-    private TransactionRequest createTransactionRequest(BigDecimal amount,String desc) {
-    	return new TransactionRequest(amount,desc);
-    	
+
+    /**
+     * Resume a transfer stuck in DEBITED: retry credit, then compensate if credit
+     * fails definitively. Safe to call repeatedly — all downstream keys are idempotent.
+     */
+    void resumeFromDebited(Transfer t) {
+        try {
+            accountGateway.credit(t.getToAccountId(), t.getIdempotencyKey() + "-CREDIT",
+                    createTransactionRequest(t.getAmount(), "-credit"));
+            t.setStatus(TransferStatus.COMPLETED);
+            transferRepo.save(t);
+        } catch (FeignException e) {
+            if (e.status() == 404 || e.status() == 422) {
+                // Definite failure — credit will never succeed; fall through to refund
+                t.setStatus(TransferStatus.COMPENSATING);
+                transferRepo.save(t);
+                resumeFromCompensating(t);
+            }
+            // Still transient — leave as DEBITED so the job retries next cycle
+        } catch (Exception e) {
+            // Still transient — leave as DEBITED
+        }
+    }
+
+    /**
+     * Resume a transfer stuck in COMPENSATING: retry refund only.
+     * Safe to call repeatedly — the refund key is idempotent.
+     */
+    void resumeFromCompensating(Transfer t) {
+        try {
+            accountGateway.refund(t.getFromAccountId(), t.getIdempotencyKey() + "-REFUND",
+                    createTransactionRequest(t.getAmount(), "-refund"));
+            t.setStatus(TransferStatus.COMPENSATED);
+        } catch (FeignException e) {
+            if (e.status() == 404 || e.status() == 422) {
+                // Refund will never succeed — flag for manual intervention
+                t.setStatus(TransferStatus.COMPENSATION_FAILED);
+            }
+            // Otherwise still transient — leave as COMPENSATING so the job retries next cycle
+        } catch (Exception e) {
+            // Still transient — leave as COMPENSATING
+        }
+        transferRepo.save(t);
+    }
+
+    private TransactionRequest createTransactionRequest(BigDecimal amount, String desc) {
+        return new TransactionRequest(amount, desc);
     }
 }

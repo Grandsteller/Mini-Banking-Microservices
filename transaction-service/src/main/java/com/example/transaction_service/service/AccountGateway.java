@@ -27,19 +27,41 @@ public class AccountGateway {
     }
 
     private AccountResponse accountFallback(Long id, Throwable ex) throws ServiceUnavailableException {
-        // honest fallback: signal unavailability, don't invent a balance
         throw new ServiceUnavailableException("Account service is temporarily unavailable");
     }
 
+    // Safe to retry because debit uses an idempotency key — a repeated call
+    // after a transient failure returns the cached result, not a double debit.
+    @Retry(name = "accountService")
+    @CircuitBreaker(name = "accountService", fallbackMethod = "debitFallback")
     public void debit(Long id, String idempotencyKey, TransactionRequest request) {
         accountClient.debit(id, idempotencyKey, request);
     }
 
+    private void debitFallback(Long id, String idempotencyKey, TransactionRequest request, Throwable ex)
+            throws ServiceUnavailableException {
+        throw new ServiceUnavailableException("Account service is temporarily unavailable (debit)");
+    }
+
+    @Retry(name = "accountService")
+    @CircuitBreaker(name = "accountService", fallbackMethod = "creditFallback")
     public void credit(Long id, String idempotencyKey, TransactionRequest request) {
         accountClient.credit(id, idempotencyKey, request);
     }
 
+    private void creditFallback(Long id, String idempotencyKey, TransactionRequest request, Throwable ex)
+            throws ServiceUnavailableException {
+        throw new ServiceUnavailableException("Account service is temporarily unavailable (credit)");
+    }
+
+    @Retry(name = "accountService")
+    @CircuitBreaker(name = "accountService", fallbackMethod = "refundFallback")
     public void refund(Long id, String idempotencyKey, TransactionRequest request) {
         accountClient.refund(id, idempotencyKey, request);
+    }
+
+    private void refundFallback(Long id, String idempotencyKey, TransactionRequest request, Throwable ex)
+            throws ServiceUnavailableException {
+        throw new ServiceUnavailableException("Account service is temporarily unavailable (refund)");
     }
 }
