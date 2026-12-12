@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -12,6 +13,8 @@ import static org.mockito.Mockito.when;
 import java.math.BigDecimal;
 
 import org.junit.jupiter.api.Test;
+
+import feign.FeignException;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -56,8 +59,10 @@ class TransferOrchestratorTest {
         TransferRequest req = new TransferRequest(1L, 9999L, new BigDecimal("50.00"));
         req.setIdempotencyKey("txn-fail-001");
 
-        doThrow(new RuntimeException("Account 9999 not found"))
-                .when(accountGateway).credit(eq(9999L), any(), any());
+        // Simulate what account-service returns for an unknown account: HTTP 404
+        FeignException notFound = mock(FeignException.class);
+        when(notFound.status()).thenReturn(404);
+        doThrow(notFound).when(accountGateway).credit(eq(9999L), any(), any());
 
         Transfer result = orchestrator.transfer(req);
 
