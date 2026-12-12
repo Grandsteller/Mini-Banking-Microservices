@@ -13,6 +13,7 @@ import com.example.transaction_service.model.TransferStatus;
 import com.example.transaction_service.repository.TransferRepository;
 
 import feign.FeignException;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 
 @Service
 public class TransferOrchestrator {
@@ -52,6 +53,10 @@ public class TransferOrchestrator {
                     createTransactionRequest(req.getAmount(), "-debit"));
             t.setStatus(TransferStatus.DEBITED);
             transferRepo.save(t);
+        } catch (CallNotPermittedException e) {
+            // Circuit open — call never sent, debit definitely did not happen
+            t.setStatus(TransferStatus.FAILED);
+            return transferRepo.save(t);
         } catch (FeignException e) {
             if (e.status() == 404 || e.status() == 422) {
                 // Definite business failure: debit did not happen
@@ -71,6 +76,11 @@ public class TransferOrchestrator {
             accountGateway.credit(req.getToAccount(), req.getIdempotencyKey() + "-CREDIT",
                     createTransactionRequest(req.getAmount(), "-credit"));
             t.setStatus(TransferStatus.COMPLETED);
+        } catch (CallNotPermittedException e) {
+            // Circuit open — call never sent, credit definitely did not happen
+            // Debit already succeeded — leave as DEBITED for the recovery job to retry credit
+            // when the circuit recovers. Do NOT refund: receiver might still get the money.
+            return transferRepo.save(t);
         } catch (FeignException e) {
             if (e.status() == 404 || e.status() == 422) {
                 // Definite credit failure — receiver did not receive the money; refund sender
@@ -80,8 +90,11 @@ public class TransferOrchestrator {
                     accountGateway.refund(req.getFromAccount(), req.getIdempotencyKey() + "-REFUND",
                             createTransactionRequest(req.getAmount(), "-refund"));
                     t.setStatus(TransferStatus.COMPENSATED);
+                } catch (CallNotPermittedException refundEx) {
+                    // Circuit open — refund never sent; leave as COMPENSATING for the recovery job
+                    t.setStatus(TransferStatus.COMPENSATING);
                 } catch (Exception refundEx) {
-                    // Refund failed — funds are stuck; requires manual intervention
+                    // Genuinely unexpected — flag for manual intervention
                     t.setStatus(TransferStatus.COMPENSATION_FAILED);
                 }
             } else {

@@ -30,7 +30,7 @@ public class AccountController {
         this.transactionService = transactionService;
     }
 
-    @PreAuthorize("@accountSecurity.isOwner(#id, authentication)")
+    @PreAuthorize("hasAuthority('SCOPE_internal') or @accountSecurity.isOwner(#id, authentication)")
     @GetMapping("/{id}")
     public ResponseEntity<?> getAccount(@PathVariable Long id) {
         try {

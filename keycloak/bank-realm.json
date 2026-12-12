@@ -5,6 +5,19 @@
   "registrationAllowed": false,
   "loginWithEmailAllowed": true,
   "bruteForceProtected": true,
+
+  "clientScopes": [
+    {
+      "name": "internal",
+      "description": "Scope for service-to-service calls within the bank platform",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      }
+    }
+  ],
+
   "clients": [
     {
       "clientId": "banking-app",
@@ -17,8 +30,24 @@
       "directAccessGrantsEnabled": true,
       "standardFlowEnabled": false,
       "protocol": "openid-connect"
+    },
+    {
+      "clientId": "transaction-service",
+      "name": "Transaction Service",
+      "description": "Confidential client for transaction-service → account-service calls (client_credentials)",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "transaction-service-secret",
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "standardFlowEnabled": false,
+      "protocol": "openid-connect",
+      "defaultClientScopes": ["internal"],
+      "optionalClientScopes": []
     }
   ],
+
   "users": [
     {
       "username": "alice",
