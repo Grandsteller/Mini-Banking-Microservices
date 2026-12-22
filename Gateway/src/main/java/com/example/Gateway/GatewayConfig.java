@@ -28,6 +28,10 @@ public class GatewayConfig {
                 .path("/api/transactions/**")
                 .uri("lb://transaction-service"))
 
+            .route("statement", r -> r
+                .path("/api/statements/**")
+                .uri("lb://statement-service"))
+
             .build();
     }
     
