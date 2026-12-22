@@ -20,18 +20,23 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import org.springframework.kafka.core.KafkaTemplate;
+
 import com.example.transaction_service.dto.TransferRequest;
 import com.example.transaction_service.model.Transfer;
 import com.example.transaction_service.model.TransferStatus;
 import com.example.transaction_service.repository.TransferRepository;
 import com.example.transaction_service.service.AccountGateway;
 import com.example.transaction_service.service.TransferOrchestrator;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 @ExtendWith(MockitoExtension.class)
 class TransferOrchestratorTest {
 
     @Mock TransferRepository transferRepo;
     @Mock AccountGateway accountGateway;
+    @Mock KafkaTemplate<String, String> kafkaTemplate;
+    @Mock ObjectMapper objectMapper;
     @InjectMocks TransferOrchestrator orchestrator;
 
     // Returns the same Transfer object that was passed to save() so mutations are visible.

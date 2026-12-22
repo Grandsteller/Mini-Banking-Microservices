@@ -37,7 +37,8 @@ public class AccountSecurity {
 
     private String extractSubject(Authentication authentication) {
         if (authentication instanceof JwtAuthenticationToken jwtAuth) {
-            return jwtAuth.getToken().getSubject();
+        	// transaction-service AccountSecurity
+        	return jwtAuth.getToken().getClaimAsString("preferred_username");
         }
         return null;
     }
