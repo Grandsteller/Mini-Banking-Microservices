@@ -5,6 +5,7 @@
 CREATE DATABASE IF NOT EXISTS account_db     CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE DATABASE IF NOT EXISTS customer_db    CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE DATABASE IF NOT EXISTS transaction_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE DATABASE IF NOT EXISTS statement_db   CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- account-service user: only sees account_db
 CREATE USER IF NOT EXISTS 'account_user'@'%'     IDENTIFIED BY 'account_pass';
@@ -17,5 +18,9 @@ GRANT ALL PRIVILEGES ON customer_db.*    TO 'customer_user'@'%';
 -- transaction-service user: only sees transaction_db
 CREATE USER IF NOT EXISTS 'transaction_user'@'%' IDENTIFIED BY 'transaction_pass';
 GRANT ALL PRIVILEGES ON transaction_db.* TO 'transaction_user'@'%';
+
+-- statement-service user: only sees statement_db
+CREATE USER IF NOT EXISTS 'statement_user'@'%' IDENTIFIED BY 'statement_pass';
+GRANT ALL PRIVILEGES ON statement_db.* TO 'statement_user'@'%';
 
 FLUSH PRIVILEGES;
